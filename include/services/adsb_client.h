@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <climits>
 #include <cstdint>
 
 namespace services::adsb {
@@ -18,7 +19,24 @@ struct Aircraft {
   char callsign[9];
   char type[5];
   char alt[12];
+  /** ICAO 24-bit address as hex ("4ca7b4"); stable key for tracking. */
+  char hex[8];
+  /** Barometric (else geometric) altitude in ft; kAltUnknown if absent. */
+  int32_t alt_ft;
+  bool on_ground;
+  /** kFlag* bits below. */
+  uint8_t flags;
+  /** Mode A squawk as its 4 digits in decimal (7700), 0 if absent. */
+  uint16_t squawk;
 };
+
+constexpr int32_t kAltUnknown = INT32_MIN;
+/** adsb.fi dbFlags bit 0 (value 1). */
+constexpr uint8_t kFlagMilitary = 0x01;
+/** Emitter category A7 (rotorcraft). */
+constexpr uint8_t kFlagHelicopter = 0x02;
+/** Squawk 7500/7600/7700 or an ADS-B `emergency` state other than none. */
+constexpr uint8_t kFlagEmergency = 0x04;
 
 constexpr size_t kMaxAircraft = 64;
 
