@@ -97,7 +97,7 @@ Edit **`include/config.h`** for hardware and behavior:
 |------|----------------|
 | Portal | `kPortalApName`, `kPortalIp`, `kPortalHostname` / `kPortalHostUrl` (mDNS; needs `-DWM_MDNS` in `platformio.ini`) |
 | Wi‑Fi timing | connect attempts, reconnect grace, portal timeout (`0` = no timeout) |
-| BOOT | `kBootPin`, `kBootResetHoldMs`, `kBootTapMinMs` |
+| BOOT / button | `kBootPin` (per-board, `#if PLANE_RADAR_BOARD_XIAO_ESP32S3`), `kButtonName`, `kBootResetHoldMs`, `kBootTapMinMs` |
 | Display SPI | pins, `kDisplayInvert`, `kDisplayRgbOrder`, `kDisplaySpiWriteHz` |
 | Default location | `kDefaultRadarLat`, `kDefaultRadarLon` (until portal overrides) |
 | ADS-B | `kAdsbFetchIntervalMs`, `kAdsbShowGroundAircraft` |
@@ -150,6 +150,60 @@ src/
 | SDA (MOSI) | GPIO **3** |
 | SCL (SCLK) | GPIO **4** |
 | BOOT (user) | GPIO **9** |
+
+## Wiring (GC9A01 ↔ Seeed XIAO ESP32S3)
+
+Build with `pio run -e xiao_esp32s3` (8 MB flash, 8 MB OPI PSRAM, `default_8MB.csv`).
+
+| Display | XIAO ESP32S3 |
+|---------|--------------|
+| VCC | 3V3 |
+| GND | GND |
+| SCL (SCLK) | D8 (GPIO **7**) |
+| SDA (MOSI) | D10 (GPIO **9**) |
+| CS | D1 (GPIO **2**) |
+| DC | D2 (GPIO **3**) |
+| RST | D3 (GPIO **4**) |
+| Button (to GND, active LOW) | D0 (GPIO **1**) |
+
+No backlight pin is used. The radar frame buffer is a 240×240 RGB565 sprite in PSRAM.
+Display SPI is 40 MHz by default; override with `-DPLANE_RADAR_DISPLAY_SPI_HZ=80000000UL`.
+If upload fails, hold BOOT on the XIAO, tap RESET, release BOOT.
+
+### XIAO ESP32S3 enhanced radar (`-DPLANE_RADAR_ENHANCED_UI=1`, S3 env only)
+
+- ~30 fps rendering on core 1 (ADS-B fetch stays on core 0); planes dead-reckon from
+  `seen_pos` (capped at 25 s) and glide to each fresh fix instead of snapping.
+- Fading breadcrumb trails (last 8 points, one every 2 s) per ICAO hex, kept in PSRAM.
+- Phosphor sweep: rotating green beam with a fading glow (one turn every 4 s).
+- Colours: altitude gradient orange (low) → yellow → lime → teal → sky → deep blue
+  (42,000 ft+); grey = on ground; light grey = no altitude. Overrides: magenta + diamond
+  = military (`dbFlags & 1`); white + ring = helicopter (category A7); red, blinking,
+  pulsing ring = emergency (squawk 7500/7600/7700 or `emergency` field).
+- Tuning knobs: `include/config.h` → "Enhanced radar UI tuning".
+
+- Button: tap = next range; double-tap = radar ↔ closest-aircraft card; hold 3–6 s and
+  release = Bluetooth location update (Wi-Fi untouched); hold 6 s = reset Wi-Fi.
+
+### Bluetooth setup page (XIAO ESP32S3)
+
+In setup mode the screen shows one QR code: `PLANE_RADAR_SETUP_URL?d=PlaneRadar-XXXX`.
+It opens `docs/setup/index.html` (served by GitHub Pages), which talks to the radar over
+Web Bluetooth (Chrome on Android; Bluefy on iPhone): pick Wi-Fi from the radar's scan,
+enter the password, tap "Use my location", save. The captive portal (AP
+`PlaneRadar-Setup`) runs at the same time as a fallback. The C3 keeps the captive portal
+with a single Wi-Fi-join QR code.
+
+Rebuild with your page URL:
+
+```bash
+PLATFORMIO_BUILD_FLAGS='-DPLANE_RADAR_SETUP_URL=\"https://YOU.github.io/ESP32-Plane-Radar/setup/\"' \
+  pio run -e xiao_esp32s3 -t merge
+```
+
+Publish the page: GitHub repo → Settings → Pages → Source "Deploy from a branch" →
+branch `main` (or yours), folder `/docs` → Save. The page is then at
+`https://YOU.github.io/ESP32-Plane-Radar/setup/`.
 
 ## Build
 

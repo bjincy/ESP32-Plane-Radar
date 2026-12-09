@@ -40,6 +40,9 @@ jobs:
       - name: Build
         run: pio run -e supermini
 
+      - name: Build (XIAO ESP32S3)
+        run: pio run -e xiao_esp32s3
+
       - name: Merge web-flash image
         run: pio run -t merge -e supermini
 
