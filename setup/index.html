@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050b14">
+<title>Plane Radar setup</title>
+<style>
+  :root {
+    --bg: #050b14; --panel: #0b1622; --line: #17324a; --grid: #1f7a3a;
+    --green: #3dff7a; --green-dim: #1c6b3a; --text: #e6f2ea; --muted: #8aa39a;
+    --amber: #ffc83d; --red: #ff4d4d; --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { padding: max(16px, env(safe-area-inset-top)) 16px 40px; }
+  main { max-width: 520px; margin: 0 auto; }
+  header { display: flex; align-items: center; gap: 12px; margin: 4px 0 18px; }
+  .scope { width: 44px; height: 44px; border-radius: 50%; flex: none; position: relative;
+    background: radial-gradient(circle, transparent 30%, var(--green-dim) 31%, transparent 33%,
+      transparent 63%, var(--green-dim) 64%, transparent 66%), #04140b;
+    border: 2px solid var(--grid); overflow: hidden; }
+  .scope::after { content: ""; position: absolute; inset: 0;
+    background: conic-gradient(from 0deg, rgba(61,255,122,.55), transparent 70deg);
+    animation: sweep 4s linear infinite; }
+  @keyframes sweep { to { transform: rotate(360deg); } }
+  h1 { font-size: 21px; margin: 0; letter-spacing: .3px; }
+  .sub { color: var(--muted); font-size: 14px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 16px; margin-bottom: 14px; }
+  h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 1px; color: var(--green);
+    margin: 0 0 12px; }
+  label { display: block; font-size: 14px; color: var(--muted); margin: 10px 0 4px; }
+  input[type=text], input[type=password], input[type=number] {
+    width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--line);
+    background: #07111b; color: var(--text); font-size: 16px; }
+  input:focus { outline: 2px solid var(--green-dim); border-color: var(--green); }
+  button { font: inherit; border-radius: 10px; border: 1px solid var(--green);
+    background: var(--green); color: #032010; font-weight: 700; padding: 12px 16px;
+    width: 100%; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--green); }
+  button:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: transparent; color: var(--muted);
+    font-weight: 600; padding: 10px; }
+  .seg button.on { background: var(--green-dim); color: var(--text); }
+  .nets { list-style: none; margin: 10px 0 0; padding: 0; max-height: 280px; overflow-y: auto;
+    border: 1px solid var(--line); border-radius: 10px; }
+  .nets li { display: flex; align-items: center; gap: 10px; padding: 12px; cursor: pointer;
+    border-bottom: 1px solid var(--line); }
+  .nets li:last-child { border-bottom: 0; }
+  .nets li.sel { background: #0f2a1b; }
+  .nets .ssid { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bars { display: inline-flex; gap: 2px; align-items: flex-end; height: 14px; }
+  .bars i { width: 4px; background: var(--line); border-radius: 1px; }
+  .bars i.on { background: var(--green); }
+  .lock { font-size: 13px; color: var(--muted); }
+  .toggle { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; }
+  .toggle input { width: 22px; height: 22px; accent-color: var(--green); }
+  .status { display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 10px;
+    background: #07111b; border: 1px solid var(--line); margin-top: 12px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--muted); flex: none; }
+  .dot.busy { background: var(--amber); animation: pulse 1s ease-in-out infinite; }
+  .dot.ok { background: var(--green); }
+  .dot.err { background: var(--red); }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .note { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
+  .warn { border-color: var(--amber); }
+  .warn h2 { color: var(--amber); }
+  .ok-card { border-color: var(--green); text-align: center; }
+  .ok-card .big { font-size: 22px; font-weight: 700; color: var(--green); margin: 4px 0; }
+  .hidden { display: none !important; }
+  .eye { width: auto; flex: none; padding: 0 14px; }
+  code { color: var(--green); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="scope" aria-hidden="true"></div>
+    <div>
+      <h1>Plane Radar setup</h1>
+      <div class="sub" id="deviceHint">Bluetooth setup for your radar</div>
+    </div>
+  </header>
+
+  <section id="unsupported" class="warn hidden">
+    <h2>Browser not supported</h2>
+    <p id="unsupportedText">This page needs Web Bluetooth.</p>
+    <p class="note">Android: open this page in <b>Chrome</b> and turn on Bluetooth (and Location, which
+      Android needs for Bluetooth scanning).<br>
+      iPhone / iPad: Safari can't use Bluetooth from web pages; open this page in the free
+      <b>Bluefy</b> app instead.<br>
+      You can also join the Wi-Fi network <code>PlaneRadar-Setup</code> and use the page that pops up.</p>
+  </section>
+
+  <section id="connectCard">
+    <h2>1 · Connect</h2>
+    <p class="note" style="margin-top:0">Keep the radar showing its setup QR code, then tap Connect and
+      pick <b id="nameHint">PlaneRadar-…</b> from the list.</p>
+    <div style="height:10px"></div>
+    <button id="connectBtn">Connect to radar</button>
+    <div class="status" id="linkStatus"><span class="dot" id="linkDot"></span><span id="linkText">Not connected</span></div>
+  </section>
+
+  <div id="setupArea" class="hidden">
+    <section>
+      <h2>2 · What to change</h2>
+      <div class="seg" role="tablist">
+        <button id="modeFull" class="on">Wi-Fi + location</button>
+        <button id="modeLoc">Location only</button>
+      </div>
+      <p class="note" id="modeNote"></p>
+    </section>
+
+    <section id="wifiCard">
+      <h2>Wi-Fi network</h2>
+      <button class="ghost" id="scanBtn">Scan for networks</button>
+      <ul class="nets hidden" id="netList"></ul>
+      <label for="ssid">Network name (SSID)</label>
+      <input type="text" id="ssid" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Pick from the list or type it">
+      <label for="pass">Password</label>
+      <div class="row">
+        <input type="password" id="pass" autocomplete="off" placeholder="Leave empty for an open network">
+        <button class="ghost eye" id="eyeBtn" type="button" aria-label="Show password">Show</button>
+      </div>
+      <p class="note">2.4 GHz networks only.</p>
+    </section>
+
+    <section>
+      <h2>Radar location</h2>
+      <button class="ghost" id="geoBtn">Use my location</button>
+      <p class="note" id="geoNote"></p>
+      <div class="row">
+        <div><label for="lat">Latitude</label><input type="number" id="lat" step="0.000001" inputmode="decimal"></div>
+        <div><label for="lon">Longitude</label><input type="number" id="lon" step="0.000001" inputmode="decimal"></div>
+      </div>
+      <div class="toggle"><span>Distances in miles</span><input type="checkbox" id="miles"></div>
+      <div class="toggle"><span>Show airport runways</span><input type="checkbox" id="runways" checked></div>
+    </section>
+
+    <section>
+      <button id="sendBtn">Save to radar</button>
+      <div class="status hidden" id="sendStatus"><span class="dot" id="sendDot"></span><span id="sendText"></span></div>
+    </section>
+  </div>
+
+  <section id="doneCard" class="ok-card hidden">
+    <h2>Done</h2>
+    <div class="big" id="doneTitle">Connected</div>
+    <p id="doneText"></p>
+    <button class="ghost" id="againBtn">Set up again</button>
+  </section>
+</main>
+
+<script>
+"use strict";
+(() => {
+  const SERVICE = "8a6a0001-4f5c-4b0e-9d6c-726164617221";
+  const SCAN = "8a6a0002-4f5c-4b0e-9d6c-726164617221";
+  const CONFIG = "8a6a0003-4f5c-4b0e-9d6c-726164617221";
+  const STATUS = "8a6a0004-4f5c-4b0e-9d6c-726164617221";
+  const NAME_PREFIX = "PlaneRadar-";
+  const CHUNK = 18;  // payload bytes per write (+1 flag byte) fits the minimum MTU
+
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+  const hintName = (params.get("d") || "").trim();
+  let locationOnly = params.get("m") === "loc";
+
+  let device = null, chScan = null, chConfig = null, chStatus = null;
+  let selectedSsid = "", expectDisconnect = false, sending = false, deviceMode = "setup";
+  let geoTouched = false;
+
+  // All GATT operations go through one queue (Web Bluetooth allows one at a time).
+  let queue = Promise.resolve();
+  const gatt = (fn) => { const p = queue.then(fn); queue = p.catch(() => {}); return p; };
+
+  const enc = new TextEncoder(), dec = new TextDecoder();
+
+  if (hintName) {
+    $("nameHint").textContent = hintName;
+    $("deviceHint").textContent = "Setting up " + hintName;
+  }
+
+  function setLink(state, text) {
+    $("linkDot").className = "dot " + (state || "");
+    $("linkText").textContent = text;
+  }
+  function setSend(state, text) {
+    $("sendStatus").classList.remove("hidden");
+    $("sendDot").className = "dot " + (state || "");
+    $("sendText").textContent = text;
+  }
+
+  function applyMode() {
+    const loc = locationOnly || deviceMode === "location";
+    $("modeFull").classList.toggle("on", !loc);
+    $("modeLoc").classList.toggle("on", loc);
+    $("wifiCard").classList.toggle("hidden", loc);
+    $("modeFull").disabled = deviceMode === "location";
+    $("modeNote").textContent = deviceMode === "location"
+      ? "The radar is in location-update mode; its Wi-Fi stays as it is."
+      : loc ? "Only the location and display options are sent; Wi-Fi is not changed."
+            : "Sends the Wi-Fi network and the location in one go.";
+    $("sendBtn").textContent = loc ? "Save location" : "Save and connect";
+  }
+  $("modeFull").onclick = () => { locationOnly = false; applyMode(); };
+  $("modeLoc").onclick = () => { locationOnly = true; applyMode(); };
+
+  function unsupported(text) {
+    $("unsupported").classList.remove("hidden");
+    $("unsupportedText").textContent = text;
+    $("connectBtn").disabled = true;
+  }
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (!window.isSecureContext) {
+    unsupported("Bluetooth only works on a secure (https) page. Open the https:// link from the QR code.");
+  } else if (!navigator.bluetooth) {
+    unsupported(isIOS ? "Safari on iPhone and iPad can't use Bluetooth from a web page."
+                      : "This browser can't use Bluetooth from a web page. Open it in Chrome on Android.");
+  } else if (navigator.bluetooth.getAvailability) {
+    navigator.bluetooth.getAvailability().then((ok) => {
+      if (!ok) setLink("err", "Bluetooth is off or unavailable on this phone");
+    }).catch(() => {});
+  }
+
+  // ---------- BLE ----------
+  async function readJson(ch) {
+    const v = await gatt(() => ch.readValue());
+    const text = dec.decode(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+    return JSON.parse(text);
+  }
+  async function writeRaw(ch, text) {
+    await gatt(() => ch.writeValueWithResponse(enc.encode(text)));
+  }
+  async function writeChunked(ch, text) {
+    const bytes = enc.encode(text);
+    const count = Math.max(1, Math.ceil(bytes.length / CHUNK));
+    for (let i = 0; i < count; i++) {
+      const part = bytes.slice(i * CHUNK, (i + 1) * CHUNK);
+      const buf = new Uint8Array(part.length + 1);
+      buf[0] = (i === 0 ? 1 : 0) | (i === count - 1 ? 2 : 0);
+      buf.set(part, 1);
+      await gatt(() => ch.writeValueWithResponse(buf));
+    }
+  }
+
+  let lastStatus = null;
+  async function refreshStatus() {
+    let st;
+    try { st = await readJson(chStatus); } catch (e) { return; }
+    lastStatus = st;
+    onStatus(st);
+  }
+
+  async function connect() {
+    $("connectBtn").disabled = true;
+    try {
+      setLink("busy", "Choose your radar in the Bluetooth list…");
+      device = await navigator.bluetooth.requestDevice({
+        filters: [{ services: [SERVICE] }, { namePrefix: NAME_PREFIX }],
+        optionalServices: [SERVICE],
+      });
+      device.addEventListener("gattserverdisconnected", onDisconnected);
+      setLink("busy", "Connecting to " + (device.name || "radar") + "…");
+      const server = await device.gatt.connect();
+      const svc = await server.getPrimaryService(SERVICE);
+      chScan = await svc.getCharacteristic(SCAN);
+      chConfig = await svc.getCharacteristic(CONFIG);
+      chStatus = await svc.getCharacteristic(STATUS);
+      await chStatus.startNotifications();
+      chStatus.addEventListener("characteristicvaluechanged", () => { refreshStatus(); });
+      const st = await readJson(chStatus);
+      lastStatus = st;
+      deviceMode = st.mode || "setup";
+      if (!geoTouched && typeof st.lat === "number" && typeof st.lon === "number") {
+        $("lat").value = st.lat.toFixed(6);
+        $("lon").value = st.lon.toFixed(6);
+      }
+      if (typeof st.miles === "boolean") $("miles").checked = st.miles;
+      if (typeof st.runways === "boolean") $("runways").checked = st.runways;
+      setLink("ok", "Connected to " + (st.name || device.name || "radar"));
+      $("connectBtn").textContent = "Connected";
+      $("setupArea").classList.remove("hidden");
+      $("doneCard").classList.add("hidden");
+      applyMode();
+      if (deviceMode === "setup" && !locationOnly) scan();
+    } catch (e) {
+      $("connectBtn").disabled = false;
+      $("connectBtn").textContent = "Connect to radar";
+      if (e && e.name === "NotFoundError") setLink("", "No radar chosen. Is it showing the setup QR code?");
+      else setLink("err", "Could not connect: " + (e && e.message ? e.message : e));
+    }
+  }
+
+  function onDisconnected() {
+    chScan = chConfig = chStatus = null;
+    $("connectBtn").disabled = false;
+    $("connectBtn").textContent = "Reconnect";
+    if (expectDisconnect) { setLink("ok", "Radar finished setup and closed Bluetooth"); return; }
+    setLink("err", "Disconnected from the radar");
+    if (sending) { sending = false; $("sendBtn").disabled = false; setSend("err", "Connection lost. Reconnect and try again."); }
+  }
+
+  // ---------- Wi-Fi scan ----------
+  let scanWaiter = null;
+  async function scan() {
+    if (!chScan) return;
+    $("scanBtn").disabled = true;
+    $("scanBtn").textContent = "Scanning…";
+    try {
+      const done = new Promise((resolve) => { scanWaiter = resolve; setTimeout(resolve, 15000); });
+      await writeRaw(chScan, "scan");
+      await done;
+      scanWaiter = null;
+      const nets = [];
+      let pages = (lastStatus && lastStatus.pages) || 1;
+      for (let p = 0; p < pages && p < 10; p++) {
+        await writeRaw(chScan, JSON.stringify({ p }));
+        const page = await readJson(chScan);
+        if (typeof page.of === "number") pages = page.of;
+        (page.ap || []).forEach((a) => nets.push({ ssid: a[0], rssi: a[1], auth: a[2] }));
+      }
+      renderNets(nets);
+    } catch (e) {
+      $("netList").classList.remove("hidden");
+      $("netList").innerHTML = "<li>Scan failed — type the network name below.</li>";
+    }
+    $("scanBtn").disabled = false;
+    $("scanBtn").textContent = "Scan again";
+  }
+  $("scanBtn").onclick = scan;
+
+  function bars(rssi) {
+    const n = rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1;
+    return '<span class="bars">' + [1, 2, 3, 4].map((i) =>
+      '<i class="' + (i <= n ? "on" : "") + '" style="height:' + (3 + i * 3) + 'px"></i>').join("") + "</span>";
+  }
+  function renderNets(nets) {
+    const ul = $("netList");
+    ul.innerHTML = "";
+    ul.classList.remove("hidden");
+    if (!nets.length) { ul.innerHTML = "<li>No networks found — type the name below.</li>"; return; }
+    nets.forEach((n) => {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "ssid";
+      name.textContent = n.ssid;
+      li.innerHTML = bars(n.rssi);
+      li.appendChild(name);
+      const lock = document.createElement("span");
+      lock.className = "lock";
+      lock.textContent = n.auth === 0 ? "open" : "🔒";
+      li.appendChild(lock);
+      li.onclick = () => {
+        selectedSsid = n.ssid;
+        $("ssid").value = n.ssid;
+        [...ul.children].forEach((c) => c.classList.remove("sel"));
+        li.classList.add("sel");
+        if (n.auth !== 0) $("pass").focus();
+      };
+      ul.appendChild(li);
+    });
+  }
+  $("eyeBtn").onclick = () => {
+    const p = $("pass");
+    p.type = p.type === "password" ? "text" : "password";
+    $("eyeBtn").textContent = p.type === "password" ? "Show" : "Hide";
+  };
+
+  // ---------- Location ----------
+  $("geoBtn").onclick = () => {
+    if (!navigator.geolocation) { $("geoNote").textContent = "Location is not available in this browser."; return; }
+    $("geoBtn").disabled = true;
+    $("geoNote").textContent = "Getting your location…";
+    navigator.geolocation.getCurrentPosition((pos) => {
+      geoTouched = true;
+      $("lat").value = pos.coords.latitude.toFixed(6);
+      $("lon").value = pos.coords.longitude.toFixed(6);
+      $("geoNote").textContent = "Got it (±" + Math.round(pos.coords.accuracy) + " m). You can still edit the numbers.";
+      $("geoBtn").disabled = false;
+    }, (err) => {
+      $("geoNote").textContent = "Couldn't get your location (" + err.message + "). Enter it by hand.";
+      $("geoBtn").disabled = false;
+    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  };
+  ["lat", "lon"].forEach((id) => $(id).addEventListener("input", () => { geoTouched = true; }));
+
+  // ---------- Send + status ----------
+  const WHY = {
+    wrong_password: "Wrong Wi-Fi password.",
+    ap_not_found: "Network not found. Is it 2.4 GHz and in range of the radar?",
+    assoc_failed: "The router refused the connection.",
+    signal_lost: "Signal lost while connecting. Move the radar closer to the router.",
+    timeout: "Timed out connecting to the network.",
+    wifi_error: "Wi-Fi error while connecting.",
+    bad_location: "The radar rejected the coordinates.",
+    bad_json: "The radar couldn't read the settings. Try again.",
+    busy: "The radar is still busy with the previous attempt.",
+    scan_failed: "Wi-Fi scan failed.",
+  };
+
+  function onStatus(st) {
+    if (st.st === "scanned" || (st.st === "failed" && st.why === "scan_failed")) {
+      if (scanWaiter) scanWaiter();
+    }
+    if (!sending) return;
+    switch (st.st) {
+      case "connecting": setSend("busy", "Radar is connecting to Wi-Fi…"); break;
+      case "connected":
+        sending = false;
+        expectDisconnect = true;
+        showDone("Connected", "The radar joined Wi-Fi" + (st.ip ? " at " + st.ip : "") +
+          ". Planes should appear within a few seconds. You can close this page.");
+        break;
+      case "saved":
+        sending = false;
+        $("sendBtn").disabled = false;
+        if (deviceMode === "location") {
+          expectDisconnect = true;
+          showDone("Location saved", "The radar is back on the radar view with the new location. You can close this page.");
+        } else {
+          setSend("ok", "Location saved. Switch to “Wi-Fi + location” to finish Wi-Fi setup.");
+        }
+        break;
+      case "failed":
+        sending = false;
+        $("sendBtn").disabled = false;
+        setSend("err", (WHY[st.why] || ("Failed: " + (st.why || "unknown"))) + " Fix it and tap Save again.");
+        break;
+    }
+  }
+
+  function showDone(title, text) {
+    $("doneTitle").textContent = title;
+    $("doneText").textContent = text;
+    $("doneCard").classList.remove("hidden");
+    $("setupArea").classList.add("hidden");
+  }
+  $("againBtn").onclick = () => {
+    $("doneCard").classList.add("hidden");
+    expectDisconnect = false;
+    if (chConfig) $("setupArea").classList.remove("hidden");
+    else { $("connectBtn").disabled = false; setLink("", "Not connected"); }
+  };
+
+  $("sendBtn").onclick = async () => {
+    if (!chConfig) { setSend("err", "Not connected to the radar."); return; }
+    const loc = locationOnly || deviceMode === "location";
+    const lat = parseFloat($("lat").value), lon = parseFloat($("lon").value);
+    const msg = { miles: $("miles").checked, runways: $("runways").checked };
+    if ($("lat").value !== "" || $("lon").value !== "") {
+      if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180)) {
+        setSend("err", "Latitude must be −90…90 and longitude −180…180.");
+        return;
+      }
+      msg.lat = Number(lat.toFixed(6));
+      msg.lon = Number(lon.toFixed(6));
+    } else if (loc) {
+      setSend("err", "Enter a location or tap “Use my location”.");
+      return;
+    }
+    if (!loc) {
+      const ssid = $("ssid").value.trim() || selectedSsid;
+      if (!ssid) { setSend("err", "Pick or type a Wi-Fi network."); return; }
+      msg.ssid = ssid;
+      msg.pass = $("pass").value;
+    }
+    sending = true;
+    $("sendBtn").disabled = true;
+    setSend("busy", "Sending to the radar…");
+    try {
+      await writeChunked(chConfig, JSON.stringify(msg));
+    } catch (e) {
+      sending = false;
+      $("sendBtn").disabled = false;
+      setSend("err", "Couldn't send: " + (e && e.message ? e.message : e));
+      return;
+    }
+    // Some phones drop notifications; poll the status too.
+    const poll = setInterval(() => {
+      if (!sending || !chStatus) { clearInterval(poll); return; }
+      refreshStatus();
+    }, 1500);
+  };
+
+  $("connectBtn").onclick = connect;
+  applyMode();
+})();
+</script>
+</body>
+</html>
