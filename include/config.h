@@ -19,7 +19,7 @@ constexpr char kPortalApPassword[] = "";
  *  plus "?d=<BLE name>". Override at build time with
  *  -DPLANE_RADAR_SETUP_URL=\"https://...\" (see platformio.ini). */
 #ifndef PLANE_RADAR_SETUP_URL
-#define PLANE_RADAR_SETUP_URL "https://example.github.io/ESP32-Plane-Radar/setup/"
+#define PLANE_RADAR_SETUP_URL "https://bjincy.github.io/ESP32-Plane-Radar/setup/"
 #endif
 constexpr char kSetupUrl[] = PLANE_RADAR_SETUP_URL;
 /** Location-only BLE setup gives up after this long (tap also cancels). */
