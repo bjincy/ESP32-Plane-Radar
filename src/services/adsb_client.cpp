@@ -8,6 +8,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
+#include <cstdlib>
 #include <cstring>
 
 #include "config.h"
@@ -241,6 +242,47 @@ void fillTagFields(Aircraft* ac, const JsonObject& plane) {
   formatAltitudeTag(plane, ac->alt, sizeof(ac->alt));
 }
 
+/** Tracking key, numeric altitude, squawk and special-traffic flags. */
+void fillClassification(Aircraft* ac, const JsonObject& plane) {
+  copyJsonStringTrimmed(plane, "hex", ac->hex, sizeof(ac->hex));
+
+  ac->on_ground = isOnGround(plane);
+  ac->alt_ft = kAltUnknown;
+  float alt = 0.0f;
+  if (readJsonFloat(plane, "alt_baro", &alt) ||
+      readJsonFloat(plane, "alt_geom", &alt)) {
+    ac->alt_ft = static_cast<int32_t>(lroundf(alt));
+  }
+
+  ac->squawk = 0;
+  if (plane["squawk"].is<const char*>()) {
+    ac->squawk = static_cast<uint16_t>(atoi(plane["squawk"].as<const char*>()));
+  }
+
+  uint8_t flags = 0;
+  if (plane["dbFlags"].is<int>() && (plane["dbFlags"].as<int>() & 1) != 0) {
+    flags |= kFlagMilitary;
+  }
+  if (plane["category"].is<const char*>() &&
+      strcmp(plane["category"].as<const char*>(), "A7") == 0) {
+    flags |= kFlagHelicopter;
+  }
+  if (ac->squawk == 7500 || ac->squawk == 7600 || ac->squawk == 7700) {
+    flags |= kFlagEmergency;
+  }
+  if (plane["emergency"].is<const char*>()) {
+    // readsb values: none, general, lifeguard, minfuel, nordo, unlawful,
+    // downed, reserved. Lifeguard is a priority (medical) flight, not an emergency.
+    const char* e = plane["emergency"].as<const char*>();
+    if (strcmp(e, "general") == 0 || strcmp(e, "minfuel") == 0 ||
+        strcmp(e, "nordo") == 0 || strcmp(e, "unlawful") == 0 ||
+        strcmp(e, "downed") == 0) {
+      flags |= kFlagEmergency;
+    }
+  }
+  ac->flags = flags;
+}
+
 }  // namespace
 
 void init() {
@@ -291,8 +333,8 @@ bool fetchUpdate(double center_lat, double center_lon, float fetch_radius_km) {
   JsonObject f = filter["ac"].add<JsonObject>();
   for (const char* key :
        {"lat", "lon", "true_heading", "mag_heading", "track", "dir", "gs",
-        "tas", "ias", "alt_baro", "alt_geom", "seen_pos", "flight", "hex", "t",
-        "category"}) {
+        "tas", "ias", "alt_baro", "alt_geom", "seen_pos", "seen", "flight",
+        "hex", "t", "category", "squawk", "emergency", "dbFlags"}) {
     f[key] = true;
   }
 
@@ -356,7 +398,8 @@ bool fetchUpdate(double center_lat, double center_lon, float fetch_radius_km) {
 
   // Parse into a local buffer, then publish atomically so a reader on another
   // thread never sees a half-updated list.
-  Aircraft parsed[kMaxAircraft];
+  // static: keeps ~4 KB off the fetch task stack (only this task parses).
+  static Aircraft parsed[kMaxAircraft];
   size_t n = 0;
   JsonArray ac = doc["ac"].as<JsonArray>();
   if (!ac.isNull()) {
@@ -380,12 +423,15 @@ bool fetchUpdate(double center_lat, double center_lon, float fetch_radius_km) {
       // seen_pos: seconds since this position was measured. Use it as the
       // dead-reckoning age offset, capped so a very stale fix isn't flung far.
       float seen_pos = 0.0f;
-      readJsonFloat(plane, "seen_pos", &seen_pos);
+      if (!readJsonFloat(plane, "seen_pos", &seen_pos)) {
+        readJsonFloat(plane, "seen", &seen_pos);  // fall back to last-message age
+      }
       if (seen_pos < 0.0f) seen_pos = 0.0f;
       if (seen_pos > 30.0f) seen_pos = 30.0f;
       parsed[n].pos_age_ms = static_cast<uint32_t>(seen_pos * 1000.0f);
 
       fillTagFields(&parsed[n], plane);
+      fillClassification(&parsed[n], plane);
       ++n;
     }
   }

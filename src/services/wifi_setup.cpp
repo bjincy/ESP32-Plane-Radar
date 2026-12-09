@@ -15,12 +15,14 @@
 #endif
 
 #include "config.h"
+#include "services/ble_setup.h"
 #include "services/radar_location.h"
 #include "ui/radar_range.h"
 #include "ui/status_screens.h"
 
 portMUX_TYPE s_boot_mux = portMUX_INITIALIZER_UNLOCKED;
 volatile bool s_boot_tap_pending = false;
+volatile bool s_boot_location_hold_pending = false;
 volatile bool s_boot_is_down = false;
 volatile unsigned long s_boot_down_ms = 0;
 bool s_long_press_handled = false;
@@ -35,8 +37,12 @@ void IRAM_ATTR onBootButtonIsr() {
     s_boot_down_ms = now;
   } else if (s_boot_is_down) {
     const unsigned long held = now - s_boot_down_ms;
-    if (held >= config::kBootTapMinMs && held < config::kBootResetHoldMs) {
+    if (held >= config::kBootTapMinMs && held < config::kBootTapMaxMs) {
       s_boot_tap_pending = true;
+    } else if (config::kBootLocationHoldMs > 0 &&
+               held >= config::kBootLocationHoldMs &&
+               held < config::kBootResetHoldMs) {
+      s_boot_location_hold_pending = true;
     }
     s_boot_is_down = false;
   }
@@ -198,7 +204,10 @@ void resetWifiCredentials() {
 }
 
 void onConfigPortalApStarted(WiFiManager*) {
+#if !defined(PLANE_RADAR_BOARD_XIAO_ESP32S3)
+  // C3 Super Mini antenna workaround; the XIAO S3 runs at full TX power.
   WiFi.setTxPower(WIFI_POWER_8_5dBm);
+#endif
   statusScreenPortal();
 #ifdef WM_MDNS
   if (MDNS.begin(config::kPortalHostname)) {
@@ -261,8 +270,10 @@ void stopLanWebPortal() {
 }
 
 void prepareSta() {
-  WiFi.setTxPower(WIFI_POWER_8_5dBm);
   WiFi.mode(WIFI_STA);
+#if !defined(PLANE_RADAR_BOARD_XIAO_ESP32S3)
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);  // C3 Super Mini antenna workaround
+#endif
   WiFi.setSleep(WIFI_PS_NONE);
   WiFi.setAutoReconnect(true);
 }
@@ -356,16 +367,38 @@ bool openConfigPortal() {
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
   delay(50);
+#if PLANE_RADAR_BLE_SETUP
+  // BLE provisioning (setup web page) and the captive portal run side by side;
+  // the ESP32-S3 supports SoftAP + BLE coexistence.
+  services::ble_setup::begin(services::ble_setup::Mode::kWifiSetup);
+#endif
   statusScreenPortal();
   s_wm.setConfigPortalBlocking(false);
-  s_wm.startConfigPortal(config::kPortalApName);
+  s_wm.startConfigPortal(config::kPortalApName, config::kPortalApPassword[0] != '\0'
+                                                    ? config::kPortalApPassword
+                                                    : nullptr);
   while (s_wm.getConfigPortalActive()) {
     bootButtonPollLongPress();
     if (s_wm.process()) {
+#if PLANE_RADAR_BLE_SETUP
+      services::ble_setup::end();
+#endif
       return true;
     }
+#if PLANE_RADAR_BLE_SETUP
+    if (services::ble_setup::loop() ==
+        services::ble_setup::Event::kWifiConnected) {
+      Serial.println("BLE setup: Wi-Fi connected; closing portal and BLE");
+      s_wm.stopConfigPortal();  // drops the AP, keeps the STA link
+      services::ble_setup::end();
+      return wifiLinkUp();
+    }
+#endif
     delay(10);
   }
+#if PLANE_RADAR_BLE_SETUP
+  services::ble_setup::end();
+#endif
   return wifiLinkUp();
 }
 
@@ -390,6 +423,25 @@ bool wifiBootButtonPressed() {
 
 void bootButtonInit() { initBootButton(); }
 
+bool bootButtonConsumeLocationHold() {
+  portENTER_CRITICAL(&s_boot_mux);
+  const bool hold = s_boot_location_hold_pending;
+  s_boot_location_hold_pending = false;
+  portEXIT_CRITICAL(&s_boot_mux);
+  return hold;
+}
+
+unsigned long bootButtonHeldMs() {
+  if (!wifiBootButtonPressed()) {
+    return 0;
+  }
+  portENTER_CRITICAL(&s_boot_mux);
+  const bool down = s_boot_is_down;
+  const unsigned long since = s_boot_down_ms;
+  portEXIT_CRITICAL(&s_boot_mux);
+  return down ? millis() - since : 0;
+}
+
 bool bootButtonConsumeTap() {
   portENTER_CRITICAL(&s_boot_mux);
   const bool tap = s_boot_tap_pending;
@@ -413,7 +465,7 @@ void bootButtonPollLongPress() {
     if (!s_long_press_handled &&
         millis() - down_ms >= config::kBootResetHoldMs) {
       s_long_press_handled = true;
-      Serial.println("BOOT held — resetting WiFi");
+      Serial.printf("%s held — resetting WiFi\n", config::kButtonName);
       wifiResetCredentialsAndReboot();
     }
   } else {
