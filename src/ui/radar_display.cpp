@@ -19,10 +19,16 @@
 #include "hardware/display_font.h"
 #include "services/adsb_client.h"
 #include "services/radar_location.h"
+#if PLANE_RADAR_ENHANCED_UI
+#include "services/stats.h"
+#endif
 #include "services/wifi_setup.h"
 #include "ui/radar_range.h"
 #include "ui/radar_theme.h"
 #include "ui/runway_overlay.h"
+#if PLANE_RADAR_ENHANCED_UI
+#include "ui/airport_overlay.h"
+#endif
 
 namespace ui {
 namespace radar {
@@ -693,7 +699,11 @@ void drawStaticGrid(Gfx& gfx) {
   drawRings(cx, cy, grid_r);
   drawCrosshairs(cx, cy, grid_r, radar::kColorGrid);
   initPalette();
+#if PLANE_RADAR_ENHANCED_UI
+  airports::drawOverlay(gfx);
+#else
   runway::drawLargeAirportRunways(gfx);
+#endif
   drawCenterDot(cx, cy);
   drawCardinalLabels();
   drawScaleLabel(cx, cy, grid_r);
@@ -780,6 +790,7 @@ void radarDisplayRefreshAircraft() {
 #if PLANE_RADAR_ENHANCED_UI
 void radarDisplayTick() {
   const uint32_t now = millis();
+  services::stats::tick(now);
   if (!fxInit()) {
     // No PSRAM / allocation failed: classic 4 Hz redraw.
     if (now - s_last_frame_ms >= config::kRadarRedrawIntervalMs) {
@@ -788,24 +799,62 @@ void radarDisplayTick() {
     }
     return;
   }
-  const uint32_t interval =
-      s_card_mode ? config::kCardRefreshMs : config::kRadarFrameIntervalMs;
+  const uint32_t interval = s_view == View::kRadar   ? config::kRadarFrameIntervalMs
+                            : s_view == View::kCard ? config::kCardRefreshMs
+                                                    : config::kStatsRefreshMs;
   if (now - s_last_frame_ms < interval) {
     return;
   }
   s_last_frame_ms = now;
   renderFxFrame(now);
-  if (!s_card_mode) {
+  if (s_view == View::kRadar) {
     logFps(now, millis() - now);
   }
 }
 
-void radarDisplayToggleCard() {
-  s_card_mode = !s_card_mode;
+void radarDisplayCycleView() {
+  s_view = s_view == View::kRadar ? View::kCard
+           : s_view == View::kCard ? View::kStats
+                                   : View::kRadar;
+  s_stats_page = 0;
+  s_reset_confirm_ms = 0;
   s_last_frame_ms = millis() - 1000;  // draw the new view on the next tick
 }
 
-bool radarDisplayCardMode() { return s_card_mode; }
+const char* radarDisplayViewName() {
+  return s_view == View::kRadar ? "radar"
+         : s_view == View::kCard ? "closest aircraft"
+         : s_stats_page == 0 ? "stats (since power-on)"
+                             : "stats (all-time)";
+}
+
+bool radarDisplayHandleTap() {
+  if (s_view != View::kStats) {
+    return false;
+  }
+  if (s_reset_confirm_ms != 0) {
+    s_reset_confirm_ms = 0;  // tap cancels the reset prompt
+  } else {
+    s_stats_page ^= 1;
+  }
+  s_last_frame_ms = millis() - 1000;
+  return true;
+}
+
+bool radarDisplayHandleLongHold() {
+  if (s_view != View::kStats || s_stats_page != 1) {
+    return false;  // elsewhere the 3-6 s hold starts BLE location setup
+  }
+  const uint32_t now = millis();
+  if (s_reset_confirm_ms != 0 && now - s_reset_confirm_ms <= config::kStatsResetConfirmMs) {
+    services::stats::resetAllTime();
+    s_reset_confirm_ms = 0;
+  } else {
+    s_reset_confirm_ms = now;  // first hold: arm the confirmation prompt
+  }
+  s_last_frame_ms = now - 1000;
+  return true;
+}
 #endif
 
 }  // namespace ui

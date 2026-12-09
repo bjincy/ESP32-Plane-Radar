@@ -10,7 +10,7 @@
 //  - Breadcrumb trails (kTrailPoints per plane) fading with age.
 //  - Altitude gradient + special-traffic colours (military / heli / emergency).
 //  - Phosphor sweep: additive green glow behind a rotating beam.
-//  - Closest-plane detail card.
+//  - Closest-plane detail card and the stats pages (services/stats).
 //
 // Everything here runs on the render loop (core 1). The only cross-thread data
 // is the adsb snapshot, copied under the adsb mutex by snapshotAircraft().
@@ -62,7 +62,10 @@ bool s_fx_init_done = false;
 bool s_fx_ok = false;
 bool s_grid_valid = false;
 GridKey s_grid_key;
-bool s_card_mode = false;
+enum class View : uint8_t { kRadar, kCard, kStats };
+View s_view = View::kRadar;
+uint8_t s_stats_page = 0;          // 0 = since power-on, 1 = all-time
+uint32_t s_reset_confirm_ms = 0;   // millis() when reset confirmation was armed (0 = off)
 uint32_t s_last_frame_ms = 0;
 uint32_t s_fps_window_ms = 0;
 uint32_t s_fps_frames = 0;
@@ -294,6 +297,7 @@ void ingestSnapshot(uint32_t now) {
 
   for (size_t i = 0; i < n; ++i) {
     const services::adsb::Aircraft& ac = planes[i];
+    services::stats::observe(ac, now);
     const char* key = trackKey(ac);
     if (key[0] == '\0') {
       continue;
@@ -352,6 +356,10 @@ void updateTracks(uint32_t now) {
     float dx = 0.0f;
     float dy = 0.0f;
     offsetKmFromCenter(t.disp_lat, t.disp_lon, &dx, &dy, &t.dist_km);
+    // Only planes the feed still lists (not held/extrapolated leftovers).
+    if (absent <= config::kAdsbFetchIntervalMs + 3000) {
+      services::stats::observeDistance(t.ac, t.dist_km, now);
+    }
 
     if (t.trail_count == 0 || now - t.last_trail_ms >= config::kTrailSampleMs) {
       t.trail_head = static_cast<uint8_t>((t.trail_head + 1) % config::kTrailPoints);
@@ -692,6 +700,168 @@ void renderCard(uint32_t now) {
   s_frame.pushSprite(0, 0);
 }
 
+// --- Stats pages -----------------------------------------------------------
+
+/** Centred/aligned text that shrinks (smooth font only) until it fits max_w. */
+void fittedText(const char* text, int x, int y, textdatum_t datum, int max_w, float size,
+                const lgfx::GFXfont* gfx, uint16_t color, uint16_t bg) {
+  for (int i = 0; i < 6; ++i) {
+    cardFont(size, gfx);
+    if (!displayFontIsSmooth() || s_frame.textWidth(text) <= max_w) break;
+    size *= 0.9f;
+  }
+  s_frame.setTextDatum(datum);
+  s_frame.setTextColor(color, bg);
+  s_frame.drawString(text, x, y);
+}
+
+uint16_t altColorFt(int32_t ft) {
+  services::adsb::Aircraft a;
+  memset(&a, 0, sizeof(a));
+  a.alt_ft = ft;
+  return altitudeColor(a);
+}
+
+void formatCount(char* out, size_t len, uint32_t n) {
+  if (n >= 1000000) snprintf(out, len, "%lu.%luM", static_cast<unsigned long>(n / 1000000),
+                             static_cast<unsigned long>((n / 100000) % 10));
+  else if (n >= 10000) snprintf(out, len, "%luk", static_cast<unsigned long>(n / 1000));
+  else snprintf(out, len, "%lu", static_cast<unsigned long>(n));
+}
+
+void statsRow(int y, const char* label, const char* value, uint16_t value_color,
+              const services::stats::Record& rec, uint32_t now) {
+  constexpr int kLeft = 34, kRight = 206, kW = kRight - kLeft;
+  const uint16_t bg = radar::kColorBackground;
+  fittedText(label, kLeft, y, textdatum_t::middle_left, kW / 2, 0.8f,
+             &fonts::FreeSans9pt7b, radar::kColorGrid, bg);
+  fittedText(value, kRight, y, textdatum_t::middle_right, kW * 3 / 5, 1.0f,
+             &fonts::FreeSansBold9pt7b, rec.value > 0.0f ? value_color : fxColor(110, 110, 110), bg);
+  char line[40];
+  if (rec.value > 0.0f) {
+    char ago[16];
+    services::stats::formatAgo(rec, now, ago, sizeof(ago));
+    if (rec.type[0] != '\0') snprintf(line, sizeof(line), "%s %s  %s", rec.id, rec.type, ago);
+    else snprintf(line, sizeof(line), "%s  %s", rec.id, ago);
+  } else {
+    snprintf(line, sizeof(line), "no data yet");
+  }
+  fittedText(line, kLeft, y + 15, textdatum_t::middle_left, kW, 0.72f, &fonts::FreeSans9pt7b,
+             fxColor(150, 165, 158), bg);
+}
+
+void renderStatsConfirm(uint32_t now) {
+  const uint16_t bg = radar::kColorBackground;
+  const uint16_t white = fxColor(255, 255, 255);
+  s_frame.fillScreen(bg);
+  s_frame.drawCircle(radar::kCenterX, radar::kCenterY, 117, colorEmergency());
+  s_frame.drawCircle(radar::kCenterX, radar::kCenterY, 116, colorEmergency());
+  const int cx = radar::kCenterX;
+  fittedText("Reset all-time", cx, 52, textdatum_t::middle_center, 170, 1.25f,
+             &fonts::FreeSansBold12pt7b, colorEmergency(), bg);
+  fittedText("records?", cx, 78, textdatum_t::middle_center, 170, 1.25f,
+             &fonts::FreeSansBold12pt7b, colorEmergency(), bg);
+  fittedText("Hold the button 3 s", cx, 112, textdatum_t::middle_center, 180, 0.95f,
+             &fonts::FreeSans9pt7b, white, bg);
+  fittedText("then release to erase.", cx, 130, textdatum_t::middle_center, 180, 0.95f,
+             &fonts::FreeSans9pt7b, white, bg);
+  const uint32_t left = config::kStatsResetConfirmMs > (now - s_reset_confirm_ms)
+                            ? (config::kStatsResetConfirmMs - (now - s_reset_confirm_ms) + 999) / 1000
+                            : 0;
+  char line[32];
+  snprintf(line, sizeof(line), "Tap to cancel (%lus)", static_cast<unsigned long>(left));
+  fittedText(line, cx, 214, textdatum_t::middle_center, 150, 0.9f, &fonts::FreeSans9pt7b,
+             fxColor(150, 165, 158), bg);
+  drawHoldHint();
+  s_frame.pushSprite(0, 0);
+}
+
+void renderStats(uint32_t now) {
+  if (s_reset_confirm_ms != 0 && now - s_reset_confirm_ms > config::kStatsResetConfirmMs) {
+    s_reset_confirm_ms = 0;
+  }
+  const DrawScope scope(s_frame);
+  if (s_reset_confirm_ms != 0) {
+    renderStatsConfirm(now);
+    return;
+  }
+
+  const bool all = s_stats_page == 1;
+  const services::stats::Set& st = all ? services::stats::allTime() : services::stats::session();
+  const bool miles = radar::useMiles();
+  const uint16_t bg = radar::kColorBackground;
+  const uint16_t white = fxColor(255, 255, 255);
+  const uint16_t accent = fxColor(90, 255, 120);
+  s_frame.fillScreen(bg);
+  s_frame.drawCircle(radar::kCenterX, radar::kCenterY, 117, radar::kColorGrid);
+
+  // Title
+  char title[32];
+  if (all) {
+    snprintf(title, sizeof(title), "ALL-TIME");
+  } else {
+    const uint32_t up = (now - services::stats::sessionStartMs()) / 60000UL;
+    if (up >= 60) snprintf(title, sizeof(title), "POWER-ON  %luh %lum",
+                           static_cast<unsigned long>(up / 60), static_cast<unsigned long>(up % 60));
+    else snprintf(title, sizeof(title), "POWER-ON  %lum", static_cast<unsigned long>(up));
+  }
+  fittedText(title, radar::kCenterX, 21, textdatum_t::middle_center, 130, 1.0f,
+             &fonts::FreeSansBold9pt7b, accent, bg);
+
+  char v[24];
+  // Altitude
+  if (st.altitude.value > 0.0f) {
+    const long ft = static_cast<long>(lroundf(st.altitude.value));
+    snprintf(v, sizeof(v), "%ld,%03ld ft", ft / 1000, ft % 1000);
+  } else snprintf(v, sizeof(v), "--");
+  statsRow(46, "HIGHEST", v, altColorFt(static_cast<int32_t>(st.altitude.value)), st.altitude, now);
+
+  // Speed
+  if (st.speed.value > 0.0f) {
+    if (miles) snprintf(v, sizeof(v), "%d mph", static_cast<int>(lroundf(st.speed.value * 1.150779f)));
+    else snprintf(v, sizeof(v), "%d km/h", static_cast<int>(lroundf(st.speed.value * 1.852f)));
+  } else snprintf(v, sizeof(v), "--");
+  statsRow(81, "FASTEST", v, white, st.speed, now);
+
+  // Closest / farthest
+  auto dist = [&](float km, char* out, size_t len) {
+    if (km <= 0.0f) { snprintf(out, len, "--"); return; }
+    const float d = miles ? km / 1.609344f : km;
+    snprintf(out, len, d < 10.0f ? "%.1f %s" : "%.0f %s", d, miles ? "mi" : "km");
+  };
+  dist(st.closest.value, v, sizeof(v));
+  statsRow(116, "CLOSEST", v, white, st.closest, now);
+  dist(st.farthest.value, v, sizeof(v));
+  statsRow(151, "FARTHEST", v, white, st.farthest, now);
+
+  // Counts
+  char n1[16], n2[16], n3[16], n4[16];
+  formatCount(n1, sizeof(n1), st.unique);
+  fittedText(all ? "AIRCRAFT SEEN (total)" : "AIRCRAFT SEEN", 34, 188, textdatum_t::middle_left,
+             120, 0.8f, &fonts::FreeSans9pt7b, radar::kColorGrid, bg);
+  fittedText(n1, 206, 188, textdatum_t::middle_right, 60, 1.0f, &fonts::FreeSansBold9pt7b, white, bg);
+  formatCount(n2, sizeof(n2), st.military);
+  formatCount(n3, sizeof(n3), st.helicopters);
+  formatCount(n4, sizeof(n4), st.emergencies);
+  char c[16];
+  snprintf(c, sizeof(c), "MIL %s", n2);
+  fittedText(c, 68, 207, textdatum_t::middle_center, 56, 0.85f, &fonts::FreeSansBold9pt7b,
+             st.military ? colorMilitary() : fxColor(110, 110, 110), bg);
+  snprintf(c, sizeof(c), "HELI %s", n3);
+  fittedText(c, 120, 207, textdatum_t::middle_center, 56, 0.85f, &fonts::FreeSansBold9pt7b,
+             st.helicopters ? colorHelicopter() : fxColor(110, 110, 110), bg);
+  snprintf(c, sizeof(c), "EMRG %s", n4);
+  fittedText(c, 174, 207, textdatum_t::middle_center, 56, 0.85f, &fonts::FreeSansBold9pt7b,
+             st.emergencies ? colorEmergency() : fxColor(110, 110, 110), bg);
+
+  // Page dots
+  s_frame.fillCircle(radar::kCenterX - 9, 228, 3, all ? radar::kColorGrid : accent);
+  s_frame.fillCircle(radar::kCenterX + 9, 228, 3, all ? accent : radar::kColorGrid);
+
+  drawHoldHint();
+  s_frame.pushSprite(0, 0);
+}
+
 // --- Button-hold hint ------------------------------------------------------
 
 /** While the button is held past the location threshold, explain what release does. */
@@ -704,6 +874,10 @@ void drawHoldHint() {
     return;
   }
   const bool wipe_soon = held >= config::kBootResetHoldMs - 1000;
+  const bool stats_reset = s_view == View::kStats && s_stats_page == 1;
+  const char* release_text = !stats_reset ? "Release: set location"
+                             : s_reset_confirm_ms != 0 ? "Release: CONFIRM reset"
+                                                       : "Release: reset stats?";
   const uint16_t bg = fxColor(0, 0, 0);
   const uint16_t accent = wipe_soon ? colorEmergency() : fxColor(90, 255, 120);
   s_frame.fillRoundRect(30, 146, 180, 52, 8, bg);
@@ -711,7 +885,7 @@ void drawHoldHint() {
   s_frame.setTextDatum(textdatum_t::middle_center);
   cardFont(0.95f, &fonts::FreeSansBold9pt7b);
   s_frame.setTextColor(accent, bg);
-  s_frame.drawString(wipe_soon ? "Wi-Fi reset..." : "Release: set location",
+  s_frame.drawString(wipe_soon ? "Wi-Fi reset..." : release_text,
                      radar::kCenterX, 162);
   cardFont(0.8f, &fonts::FreeSans9pt7b);
   s_frame.setTextColor(fxColor(200, 200, 200), bg);
@@ -726,8 +900,12 @@ void renderFxFrame(uint32_t now) {
   ingestSnapshot(now);
   updateTracks(now);
 
-  if (s_card_mode) {
+  if (s_view == View::kCard) {
     renderCard(now);
+    return;
+  }
+  if (s_view == View::kStats) {
+    renderStats(now);
     return;
   }
 

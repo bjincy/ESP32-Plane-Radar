@@ -44,15 +44,15 @@ void onRangeTap() {
 }
 
 #if PLANE_RADAR_ENHANCED_UI
-// Single tap = next range, double tap = radar <-> closest-plane card. A first
+// Single tap = next range (page switch on stats), double tap = cycle radar -> card -> stats. A first
 // tap is held back until the double-tap window closes, so a double tap never
 // also changes the range.
 bool g_tap_pending = false;
 unsigned long g_first_tap_ms = 0;
 
 void onDoubleTap() {
-  ui::radarDisplayToggleCard();
-  Serial.printf("View: %s\n", ui::radarDisplayCardMode() ? "closest aircraft" : "radar");
+  ui::radarDisplayCycleView();
+  Serial.printf("View: %s\n", ui::radarDisplayViewName());
 }
 
 #if PLANE_RADAR_BLE_SETUP
@@ -104,6 +104,9 @@ void handleBootButton() {
   }
   if (bootButtonConsumeLocationHold()) {
     g_tap_pending = false;
+    if (g_radar_visible && ui::radarDisplayHandleLongHold()) {
+      return;  // all-time stats page: arm / confirm "reset all-time stats"
+    }
     if (WiFi.status() == WL_CONNECTED) {
       enterLocationSetup();
     }
@@ -123,7 +126,9 @@ void handleBootButton() {
   }
   if (g_tap_pending && now - g_first_tap_ms > config::kDoubleTapWindowMs) {
     g_tap_pending = false;
-    onRangeTap();
+    if (!ui::radarDisplayHandleTap()) {
+      onRangeTap();
+    }
   }
 }
 #else

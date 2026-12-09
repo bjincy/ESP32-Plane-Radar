@@ -129,13 +129,14 @@ data/
   ui_font.vlw              — embedded smooth UI font (Noto Sans Bold)
 scripts/
   build_large_airports.py
+  build_airports_db.py
 src/
   main.cpp
   data/
     large_airports_data.cpp
   hardware/
-  ui/
-  services/
+  ui/               (radar_display, radar_fx.inl, airport_overlay, ...)
+  services/         (..., stats)
 ```
 
 ## Wiring (GC9A01 ↔ ESP32-C3 Super Mini)
@@ -182,8 +183,38 @@ If upload fails, hold BOOT on the XIAO, tap RESET, release BOOT.
   pulsing ring = emergency (squawk 7500/7600/7700 or `emergency` field).
 - Tuning knobs: `include/config.h` → "Enhanced radar UI tuning".
 
-- Button: tap = next range; double-tap = radar ↔ closest-aircraft card; hold 3–6 s and
-  release = Bluetooth location update (Wi-Fi untouched); hold 6 s = reset Wi-Fi.
+- Button: tap = next range; double-tap = cycle radar → closest-aircraft card → stats → radar;
+  hold 3–6 s and release = Bluetooth location update (Wi-Fi untouched); hold 6 s = reset Wi-Fi.
+
+#### Stats pages
+
+Double-tap twice from the radar to reach the stats view. A single tap there flips between
+**POWER-ON** (since boot, RAM) and **ALL-TIME** (kept in flash). Each page shows the highest
+altitude, fastest ground speed, closest approach and farthest plane (callsign or hex, type and
+how long ago), plus aircraft seen and military / helicopter / emergency counts.
+
+- Aircraft are de-duplicated by ICAO hex within a session. The all-time counts are the sum of
+  per-session counts (a plane seen on two days counts twice).
+- "Farthest" is bounded by the fetch radius (about 1.1× the outer ring of the current range).
+- All-time records live in NVS namespace `stats`. They are written only when something changed,
+  at most once a minute (records) or once per 15 min (only the seen-aircraft counter changed).
+  Up to that long of data can be lost on a power cut. Distance records are cleared if you move
+  home by more than 5 km.
+- Reset all-time: on the ALL-TIME page hold the button 3–6 s and release (red prompt), then hold
+  3–6 s and release again within 10 s. A tap cancels. The 6 s Wi-Fi wipe is unaffected.
+- "Ago" needs the wall clock (SNTP, starts once Wi-Fi is up); until then it counts from boot or
+  shows `--`.
+
+#### Airport overlay (S3)
+
+`scripts/build_airports_db.py` turns OurAirports `airports.csv` + `runways.csv` (public domain)
+into `src/data/airports_db_data.cpp` (large + medium worldwide, plus small fields with a paved
+runway of at least 3,000 ft or scheduled service; ~10.4k airports, ~12.6k runways, ~450 KB flash).
+Regenerate with `python3 scripts/build_airports_db.py` (downloads the CSVs, or pass local paths).
+Drawn dim under trails and planes, honouring the "Show airport runways" portal setting: runway
+lines when long enough on screen (large airports drawn thicker), otherwise a small ring; small
+fields only at the two tightest ranges (or anywhere when few are in range); labels (IATA, else
+ICAO) where they don't collide, small-field labels only at the tightest range.
 
 ### Bluetooth setup page (XIAO ESP32S3)
 
