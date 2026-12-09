@@ -164,6 +164,14 @@ constexpr int kSweepGlowMax = 18;
 constexpr unsigned long kEmergencyBlinkMs = 600;
 /** Closest-plane card redraw interval. */
 constexpr unsigned long kCardRefreshMs = 200;
+/** All-time stats are written to flash at most this often, and only if changed. */
+constexpr unsigned long kStatsSaveIntervalMs = 60000;
+/** Unique-aircraft counter changes alone are flushed this rarely. */
+constexpr unsigned long kStatsCountSaveIntervalMs = 15UL * 60UL * 1000UL;
+/** Stats page redraw interval. */
+constexpr unsigned long kStatsRefreshMs = 500;
+/** Reset-all-time confirmation prompt times out after this. */
+constexpr unsigned long kStatsResetConfirmMs = 10000;
 /** Log measured radar fps to Serial this often (0 = off). */
 constexpr unsigned long kFpsLogIntervalMs = 10000;
 
