@@ -1,17 +1,25 @@
 #include "ui/radar_display.h"
 
+#include "config.h"
+
 #include <Arduino.h>
 #include <lgfx/v1/lgfx_fonts.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
+
+#if PLANE_RADAR_ENHANCED_UI
+#include <esp_heap_caps.h>
+#endif
 
 #include "config.h"
 #include "hardware/display.h"
 #include "hardware/display_font.h"
 #include "services/adsb_client.h"
 #include "services/radar_location.h"
+#include "services/wifi_setup.h"
 #include "ui/radar_range.h"
 #include "ui/radar_theme.h"
 #include "ui/runway_overlay.h"
@@ -696,11 +704,19 @@ bool ensureFrameSprite() {
   if (s_frame_ready) {
     return true;
   }
-  s_frame.setColorDepth(lgfx::color_depth_t::rgb332_1Byte);
+  // C3: RGB332 in internal RAM. S3 (see config.h): RGB565 in PSRAM.
+  s_frame.setColorDepth(config::kFrameSpriteRgb565
+                            ? lgfx::color_depth_t::rgb565_2Byte
+                            : lgfx::color_depth_t::rgb332_1Byte);
+  s_frame.setPsram(config::kFrameSpriteInPsram);
   if (!s_frame.createSprite(radar::kSize, radar::kSize)) {
     Serial.println("radar: frame sprite alloc failed");
     return false;
   }
+  Serial.printf("radar: frame sprite %dx%d, %d bpp, %s\n", radar::kSize,
+                radar::kSize, config::kFrameSpriteRgb565 ? 16 : 8,
+                config::kFrameSpriteInPsram ? "PSRAM (internal fallback)"
+                                            : "internal RAM");
   s_frame_ready = true;
   return true;
 }
@@ -718,11 +734,25 @@ void renderFrame() {
   tft.setTextDatum(textdatum_t::top_left);
 }
 
+#if PLANE_RADAR_ENHANCED_UI
+#include "radar_fx.inl"
+#endif
+
 }  // namespace
 
 void radarDisplayDraw() {
   initPalette();
   initLabelMetrics();
+
+#if PLANE_RADAR_ENHANCED_UI
+  if (fxInit()) {
+    s_grid_valid = false;  // range/units may have changed: rebuild grid cache
+    const uint32_t now = millis();
+    s_last_frame_ms = now;
+    renderFxFrame(now);
+    return;
+  }
+#endif
 
   if (ensureFrameSprite()) {
     renderFrame();
@@ -746,5 +776,36 @@ void radarDisplayRefreshAircraft() {
 
   radarDisplayDraw();
 }
+
+#if PLANE_RADAR_ENHANCED_UI
+void radarDisplayTick() {
+  const uint32_t now = millis();
+  if (!fxInit()) {
+    // No PSRAM / allocation failed: classic 4 Hz redraw.
+    if (now - s_last_frame_ms >= config::kRadarRedrawIntervalMs) {
+      s_last_frame_ms = now;
+      radarDisplayRefreshAircraft();
+    }
+    return;
+  }
+  const uint32_t interval =
+      s_card_mode ? config::kCardRefreshMs : config::kRadarFrameIntervalMs;
+  if (now - s_last_frame_ms < interval) {
+    return;
+  }
+  s_last_frame_ms = now;
+  renderFxFrame(now);
+  if (!s_card_mode) {
+    logFps(now, millis() - now);
+  }
+}
+
+void radarDisplayToggleCard() {
+  s_card_mode = !s_card_mode;
+  s_last_frame_ms = millis() - 1000;  // draw the new view on the next tick
+}
+
+bool radarDisplayCardMode() { return s_card_mode; }
+#endif
 
 }  // namespace ui
