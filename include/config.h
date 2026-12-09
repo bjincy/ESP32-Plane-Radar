@@ -144,8 +144,8 @@ constexpr unsigned long kMaxExtrapolationMs = 25000;
 constexpr unsigned long kPositionBlendMs = 1200;
 /** Corrections larger than this snap instead of gliding (and clear the trail). */
 constexpr float kPositionSnapKm = 3.0f;
-/** Breadcrumb trail: points kept per aircraft, and how often one is dropped. */
-constexpr int kTrailPoints = 8;
+/** Breadcrumb trail: points kept per aircraft (<= 255: indices are uint8_t), and how often one is dropped. */
+constexpr int kTrailPoints = 16;  // x 2 s = ~32 s of trail
 constexpr unsigned long kTrailSampleMs = 2000;
 /** Trail brightness at the newest point (0-255 blend toward the plane colour). */
 constexpr uint8_t kTrailStartAlpha = 150;

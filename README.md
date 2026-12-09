@@ -174,7 +174,7 @@ If upload fails, hold BOOT on the XIAO, tap RESET, release BOOT.
 
 - ~30 fps rendering on core 1 (ADS-B fetch stays on core 0); planes dead-reckon from
   `seen_pos` (capped at 25 s) and glide to each fresh fix instead of snapping.
-- Fading breadcrumb trails (last 8 points, one every 2 s) per ICAO hex, kept in PSRAM.
+- Fading breadcrumb trails (last 16 points, one every 2 s, about 32 s) per ICAO hex, kept in PSRAM.
 - Phosphor sweep: rotating green beam with a fading glow (one turn every 4 s).
 - Colours: altitude gradient orange (low) → yellow → lime → teal → sky → deep blue
   (42,000 ft+); grey = on ground; light grey = no altitude. Overrides: magenta + diamond
