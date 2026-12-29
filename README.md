@@ -1,5 +1,9 @@
 # Plane Radar
 
+> **Just a hobby project. I'm a regular guy tinkering with AI on my own and making my own things for fun.**
+>
+> The original project is [ESP32 Plane Radar by MatixYo](https://github.com/MatixYo/ESP32-Plane-Radar). My own changes for the Seeed XIAO ESP32S3 are on the [`xiao-esp32s3-port`](https://github.com/bjincy/ESP32-Plane-Radar/tree/xiao-esp32s3-port) branch.
+
 <img width="800" height="450" alt="plane-radar" src="https://github.com/user-attachments/assets/716d0992-dab8-47ba-8f1a-2aec7f607419" />
 
 **3D printed case (STL + assembly):** [MakerWorld](https://makerworld.com/en/models/2872376-esp32-plane-radar-live-ads-b-on-a-round-display#profileId-3207083) · **Firmware:** [Releases](https://github.com/MatixYo/ESP32-Plane-Radar/releases)
